@@ -56,45 +56,52 @@ accountSchema.pre('validate', async function() {
 
 accountSchema.index({user:1,status:1});
 
-accountSchema.methods.getBalance = async function(){
-  const balanceData = await ledgerModel.aggregate([
-    { $match: { account: this._id } },
-    {
-      $group: {
-        _id: null,
-        totalDebit: {
-          $sum: {
-            $cond: {
-              if: { $eq: ["$type", "DEBIT"] },
-              then: "$amount",
-              else: 0
-            }
-          }
+accountSchema.methods.getBalance = async function (session = null) {
+    const balanceAggregation = ledgerModel.aggregate([
+        { $match: { account: this._id } },
+        {
+            $group: {
+                _id: null,
+                totalDebit: {
+                    $sum: {
+                        $cond: {
+                            if: { $eq: ["$type", "DEBIT"] },
+                            then: "$amount",
+                            else: 0,
+                        },
+                    },
+                },
+                totalCredit: {
+                    $sum: {
+                        $cond: {
+                            if: { $eq: ["$type", "CREDIT"] },
+                            then: "$amount",
+                            else: 0,
+                        },
+                    },
+                },
+            },
         },
-        totalCredit: { // <-- Yahan comma lagaya
-          $sum: {
-            $cond: {
-              if: { $eq: ["$type", "CREDIT"] },
-              then: "$amount",
-              else: 0
-            }
-          }
-        }
-      }
-    }, // <-- Yahan comma lagaya
-    {
-      $project: { // <-- Colon lagaya
-        _id: 0,
-        balance: { $subtract: ["$totalCredit", "$totalDebit"] }
-      }
-    }
-  ]);
+        {
+            $project: {
+                _id: 0,
+                balance: { $subtract: ["$totalCredit", "$totalDebit"] },
+            },
+        },
+    ]);
 
-  if (balanceData.length === 0) {
-    return 0;
-  }
-  return balanceData[0].balance;
-};
+    // Attach the MongoDB session when called inside a transaction so reads use the transaction snapshot
+    if (session) {
+        balanceAggregation.session(session);
+    }
+
+    const balanceData = await balanceAggregation;
+
+    if (balanceData.length === 0) {
+        return 0;
+    }
+    return balanceData[0].balance;
+}; 
 
 const accountModel = mongoose.model("account",accountSchema);
 

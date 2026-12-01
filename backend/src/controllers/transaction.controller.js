@@ -125,34 +125,55 @@ async function createTransaction(req,res){
    }
 
 /**
- * Derive sender balance from ledger
- */
-
- const balance = await senderAccount.getBalance()
-
-if(balance<amount){
-   return res.status(400).json({
-        message:`Insufficient balance, Current balance is ${balance}. Requested amount is ${amount}`
-    })
-}
-
-/**
- * create transaction (Pending)
+- Derive sender balance from ledger & create transaction atomically
  */
 const session = await mongoose.startSession();
-    session.startTransaction();
-    try {
-        const tx = await executeTransfer(senderAccount, receiverAccount, amount, idempotencyKey, description, session);
-        await session.commitTransaction();
-        res.status(201).json({ message: "Success", transaction: tx });
-    } catch (err) {
-        await session.abortTransaction();
-        console.log(err.message);
-        res.status(500).json({ message: err.message });
-    } finally {
-        session.endSession();
+let tx = null;
+try {
+    await session.withTransaction(async () => {
+        // 1. Transaction ke andar fresh balance check karo (session pass karke)
+        const balance = await senderAccount.getBalance(session);
+
+        if(balance < amount){
+            const balanceErr = new Error(
+                `Insufficient balance, Current balance is ${balance}. Requested amount is ${amount}`
+            );
+            balanceErr.statusCode = 400;
+            throw balanceErr;
+        }
+
+        // 2. senderAccount par write lock lagao (__v + 1) taaki 2 transfers ek saath debit na kar sakein
+        const lockedSender = await accountModel.findOneAndUpdate(
+            { _id: senderAccount._id, status: "ACTIVE" },
+            { $inc: { __v: 1 } },
+            { session, returnDocument: "after" }
+        );
+
+        if(!lockedSender){
+            const statusErr = new Error(
+                "Both fromAccount and toAccount must be ACTIVE to process transaction "
+            );
+            statusErr.statusCode = 400;
+            throw statusErr;
+        }
+
+        // 3. Ab transfer execute karo
+        tx = await executeTransfer(senderAccount, receiverAccount, amount, idempotencyKey, description, session);
+    }, {
+        readConcern: { level: "snapshot" },
+        writeConcern: { w: "majority" }
+    });
+
+    return res.status(201).json({ message: "Success", transaction: tx });
+} catch (err) {
+    if (err.statusCode) {
+        return res.status(err.statusCode).json({ message: err.message });
     }
-}catch(err){
+    console.log(err.message);
+    return res.status(500).json({ message: err.message });
+} finally {
+    await session.endSession();
+}} catch(err){
   console.log("error is", err.message);
   return res.status(500).json({message:err.message});
 }

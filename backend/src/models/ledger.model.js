@@ -5,7 +5,6 @@ const ledgerSchema = new mongoose.Schema({
         type:mongoose.Schema.Types.ObjectId,
         ref:"account",
         required:[true, "Ledger must be associated with an account"],
-        index:true,
         immutable: true
     },
     amount:{
@@ -24,14 +23,14 @@ const ledgerSchema = new mongoose.Schema({
         type:String,
         enum:{
             values:["CREDIT","DEBIT"],
-            messages:"Type can be either CREDIT or DEBIT",
+            message:"Type can be either CREDIT or DEBIT",
         },
         required : [true,"Ledger type is required"],
         immutable:true
     }
 },{ timestamps: true })
 
-ledgerSchema.index({ createdAt: -1 });  // -1 data ko descending order me lagata h jisse latest transaction dikhenge vahin 1 isko ascending order me 
+ledgerSchema.index({ account: 1, createdAt: -1 });  // -1 data ko descending order me lagata h jisse latest transaction dikhenge vahin 1 isko ascending order me 
 
 function preventLedgerModification(){
     throw new Error("Ledger entries are immutable and cannot be modified or deleted");
